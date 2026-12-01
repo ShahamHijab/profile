@@ -1,73 +1,134 @@
 "use client";
-import { useState } from "react";
-import dynamic from "next/dynamic";
+import { useEffect, useMemo, useState } from "react";
 import Reveal from "./AnimatedSection";
 import GlassCard from "./GlassCard";
-const ProjectsScene = dynamic(() => import("./Projectsscene"), { ssr: false });
-const gh = "https://github.com/ShahamHijab/";
-const projects = [
-  { title: "VisionBot", desc: "An AI-powered vision bot that processes and understands visual input. Built with Python and deep learning.", tags: ["Python", "AI", "Computer Vision"], color: "#ff3df0", repo: "visionbot", year: "2024", emoji: "🤖", cat: "AI & Vision" },
-  { title: "ASL 3-Letters Detector", desc: "Detects American Sign Language hand signs for 3-letter words in real time using Python and computer vision.", tags: ["Python", "OpenCV", "ML"], color: "#d9dce6", repo: "ASL-3Letters-Detector-Python", year: "2024", emoji: "🤟", cat: "AI & Vision" },
-  { title: "Solar Panel Cleaner", desc: "Automated solar panel cleaning system: hardware plus software that keeps panels efficient without manual effort.", tags: ["Automation", "IoT", "Python"], color: "#4dc8ff", repo: "Automated-solar-panel-cleaning-system", year: "2024", emoji: "☀️", cat: "Systems" },
-  { title: "TalentTrail", desc: "A talent discovery and tracking platform that connects recruiters with candidates through smart filtering.", tags: ["Web App", "JavaScript", "Database"], color: "#a06bff", repo: "TalentTrail", year: "2024", emoji: "🎯", cat: "Web" },
-  { title: "Clinic Database", desc: "A clinic management database with patient records, appointments and billing, built in SQL.", tags: ["SQL", "Database"], color: "#a06bff", repo: "Clinic-Database-System", year: "2023", emoji: "🏥", cat: "Systems" },
-  { title: "Image Caption Generator", desc: "Generates natural-language captions for images automatically using deep learning and NLP.", tags: ["Python", "Deep Learning", "NLP"], color: "#2ea8ff", repo: "Image-Caption-Generator", year: "2023", emoji: "🖼️", cat: "AI & Vision" },
-];
-const cats = ["All", "AI & Vision", "Web", "Systems"];
-export default function Projects() {
-  const [f, setF] = useState("All");
-  const list = projects.filter((p) => f === "All" || p.cat === f);
+import { GH, GH_USER, FEATURED, PROJECTS, CATS, hasTag, inferCat } from "../data/projects";
+
+// Tiny deterministic constellation icon, unique per project title.
+function Mini({ seed, color }) {
+  const pts = useMemo(() => {
+    let a = 0; for (const c of seed) a = (a * 31 + c.charCodeAt(0)) >>> 0;
+    const r = () => { a = (a * 1664525 + 1013904223) >>> 0; return a / 4294967296; };
+    return Array.from({ length: 6 }, (_, i) => [4 + (i / 5) * 54 + (r() - 0.5) * 8, 6 + r() * 32]);
+  }, [seed]);
   return (
-    <section id="projects" className="sec overflow-hidden">
-      <ProjectsScene />
-      <div className="wrap relative z-10">
+    <svg className="mini" viewBox="0 0 62 44" style={{ color }} aria-hidden="true">
+      {pts.slice(1).map((p, i) => <line key={i} x1={pts[i][0]} y1={pts[i][1]} x2={p[0]} y2={p[1]} />)}
+      <line x1={pts[1][0]} y1={pts[1][1]} x2={pts[4][0]} y2={pts[4][1]} />
+      {pts.map((p, i) => <circle key={i} cx={p[0]} cy={p[1]} r={i % 3 === 0 ? 2.6 : 1.7} />)}
+    </svg>
+  );
+}
+
+const CACHE_KEY = "gh-repos-v1";
+async function loadRepos() {
+  try {
+    const c = JSON.parse(sessionStorage.getItem(CACHE_KEY) || "null");
+    if (c && Date.now() - c.t < 600000) return c.d;
+  } catch {}
+  const res = await fetch(`https://api.github.com/users/${GH_USER}/repos?per_page=100&sort=pushed`, { headers: { Accept: "application/vnd.github+json" } });
+  if (!res.ok) throw new Error("GitHub " + res.status);
+  const d = await res.json();
+  try { sessionStorage.setItem(CACHE_KEY, JSON.stringify({ t: Date.now(), d })); } catch {}
+  return d;
+}
+
+const SHOW = 9;
+
+export default function Projects() {
+  const [cat, setCat] = useState("All");
+  const [tag, setTag] = useState(null);
+  const [live, setLive] = useState([]);
+  const [state, setState] = useState("loading"); // loading | ok | error
+  const [all, setAll] = useState(false);
+
+  useEffect(() => {
+    const h = (e) => { setTag(e.detail); setCat("All"); setAll(true); };
+    window.addEventListener("filter-tag", h);
+    return () => window.removeEventListener("filter-tag", h);
+  }, []);
+
+  useEffect(() => {
+    let dead = false;
+    const known = new Set(PROJECTS.map((p) => p.repo.toLowerCase()));
+    loadRepos().then((repos) => {
+      if (dead) return;
+      const list = repos
+        .filter((r) => !r.fork && !r.archived && r.name.toLowerCase() !== GH_USER.toLowerCase() && !known.has(r.name.toLowerCase()) && !/share.?safe/i.test(r.name))
+        .sort((a, b) => new Date(b.pushed_at) - new Date(a.pushed_at))
+        .map((r, i) => ({
+          title: r.name.replace(/[-_]+/g, " "),
+          desc: r.description || "No description yet — open the repo on GitHub to see the code.",
+          tags: [r.language, ...(r.topics || []).slice(0, 3)].filter(Boolean),
+          repo: r.name, year: String(new Date(r.pushed_at).getFullYear()), cat: inferCat(r), hue: i % 3, gh: true, stars: r.stargazers_count,
+        }));
+      setLive(list); setState("ok");
+    }).catch(() => !dead && setState("error"));
+    return () => { dead = true; };
+  }, []);
+
+  const everything = useMemo(() => [...PROJECTS, ...live], [live]);
+  const list = everything.filter((p) => (cat === "All" || p.cat === cat) && hasTag(p, tag));
+  const shown = all ? list : list.slice(0, SHOW);
+  const showFeat = (cat === "All" || cat === FEATURED.cat) && hasTag({ tags: FEATURED.tags, title: FEATURED.title, desc: FEATURED.points.join(" ") }, tag);
+
+  return (
+    <section id="projects" className="sec">
+      <div className="wrap">
         <Reveal><div className="kicker">Selected work</div><h2 className="h2" style={{ marginBottom: "1.5rem" }}>Things I&apos;ve <em className="holo">built.</em></h2></Reveal>
-        <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginBottom: "2.2rem" }}>
-          {cats.map((c) => <button key={c} onClick={() => setF(c)} className="pill" style={{ cursor: "pointer", ...(f === c ? { background: "#fff", color: "#000" } : {}) }}>{c}</button>)}
+        <div className="filters" role="toolbar" aria-label="Filter projects">
+          {CATS.map((c) => <button key={c} onClick={() => setCat(c)} className={`pill ${cat === c ? "on" : ""}`}>{c}</button>)}
+          {tag && <button className="pill on" onClick={() => setTag(null)} title="Clear tag filter">★ {tag} ✕</button>}
         </div>
-        {(f === "All" || f === "Web" || f === "AI & Vision") && (
+
+        {showFeat && (
           <Reveal>
-            <GlassCard tilt={2} style={{ padding: "clamp(1.2rem,3vw,2.4rem)", marginBottom: "1rem" }}>
-              <div className="grid gap-8 lg:grid-cols-5 items-center">
-                <div className="lg:col-span-2">
-                  <span className="pill" style={{ borderColor: "#3dffa055", color: "#3dffa0" }}>● Live on Vercel</span>
-                  <h3 style={{ font: "400 clamp(2.4rem,4vw,3.4rem)/1 var(--serif)", margin: "1.2rem 0" }}>ShareSafe 🔒</h3>
-                  <ul style={{ color: "var(--mute)", fontSize: ".95rem", lineHeight: 1.7, display: "grid", gap: ".8rem", listStyle: "none" }}>
-                    <li>Privacy app that redacts sensitive content from images and PDFs before sharing. It detects faces and text via OCR plus pattern matching (emails, phone numbers, addresses, URLs, tokens), then exports a protected file.</li>
-                    <li>Everything stays in the browser: no backend upload or storage. A review step with manual redaction boxes catches what automatic detection misses.</li>
-                  </ul>
-                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "1.4rem 0" }}>
-                    {["Next.js", "OCR", "Privacy", "PDF"].map((t) => <span key={t} className="pill" style={{ fontSize: ".7rem" }}>{t}</span>)}
-                  </div>
-                  <a href="https://share-safe-img-pdf.vercel.app/" target="_blank" rel="noopener noreferrer" className="btn">Open live app ↗</a>
+            <GlassCard tilt={0} style={{ padding: "clamp(1.1rem,3vw,2.4rem)", marginBottom: "1rem" }}>
+              <div className="feat-grid">
+                <div>
+                  <span className="pill" style={{ borderColor: "var(--ok)", color: "var(--ok)" }}>● Live on Vercel</span>
+                  <h3 className="feat-title">{FEATURED.title} 🔒</h3>
+                  <ul className="feat-list">{FEATURED.points.map((s) => <li key={s}>{s}</li>)}</ul>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap", margin: "1.3rem 0" }}>{FEATURED.tags.map((t) => <span key={t} className="pill sm">{t}</span>)}</div>
+                  <a href={FEATURED.live} target="_blank" rel="noopener noreferrer" className="btn">Open live app ↗</a>
                 </div>
-                <div className="lg:col-span-3 browser">
-                  <div className="bar"><b style={{ background: "#ff5f57" }} /><b style={{ background: "#febc2e" }} /><b style={{ background: "#28c840" }} /><span style={{ marginLeft: 10 }}>share-safe-img-pdf.vercel.app</span></div>
-                  <div className="live"><iframe src="https://share-safe-img-pdf.vercel.app/" title="ShareSafe live preview" loading="lazy" tabIndex={-1} /></div>
+                <div className="browser">
+                  <div className="bar"><b style={{ background: "#ff5f57" }} /><b style={{ background: "#febc2e" }} /><b style={{ background: "#28c840" }} /><span style={{ marginLeft: 10 }}>{FEATURED.host}</span></div>
+                  <div className="live"><iframe src={FEATURED.live} title="ShareSafe live preview" loading="lazy" tabIndex={-1} /></div>
                 </div>
               </div>
             </GlassCard>
           </Reveal>
         )}
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {list.map((p, i) => (
-            <Reveal key={p.title} delay={i * 50}>
-              <a href={gh + p.repo} target="_blank" rel="noopener noreferrer" style={{ display: "block", height: "100%" }}>
-                <GlassCard style={{ padding: "2rem", height: "100%", minHeight: 260, display: "flex", flexDirection: "column" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", font: "400 .75rem var(--mono)", color: "var(--mute)" }}>
-                    <span style={{ fontSize: "2rem", filter: `drop-shadow(0 0 14px ${p.color})` }}>{p.emoji}</span><span>{p.year}</span>
+
+        <div className="g-proj">
+          {shown.map((p, i) => (
+            <Reveal key={p.repo} delay={(i % 3) * 60}>
+              <a href={GH + p.repo} target="_blank" rel="noopener noreferrer" style={{ display: "block", height: "100%" }}>
+                <GlassCard className="card" tilt={4}>
+                  <div className="meta">
+                    <Mini seed={p.title} color={`var(--a${p.hue + 1})`} />
+                    <span>{p.gh && <i className="badge" style={{ fontStyle: "normal" }}>GitHub{p.stars ? ` ★${p.stars}` : ""}</i>}{p.year}</span>
                   </div>
-                  <h3 style={{ font: "400 2rem/1.05 var(--serif)", margin: "1.4rem 0 .7rem", letterSpacing: "-.01em" }}>{p.title}</h3>
-                  <p style={{ color: "var(--mute)", fontSize: ".92rem", lineHeight: 1.65, maxWidth: "52ch" }}>{p.desc}</p>
-                  <div style={{ marginTop: "auto", paddingTop: "1.4rem", display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                    {p.tags.map((t) => <span key={t} className="pill" style={{ fontSize: ".7rem", padding: ".3rem .75rem", borderColor: p.color + "55" }}>{t}</span>)}
-                    <span style={{ marginLeft: "auto", color: p.color, fontSize: "1.2rem" }}>↗</span>
+                  <h3>{p.title}</h3>
+                  <p>{p.desc}</p>
+                  <div className="foot">
+                    {p.tags.map((t) => <span key={t} className="pill sm" style={{ borderColor: `color-mix(in srgb, var(--a${p.hue + 1}) 45%, transparent)` }}>{t}</span>)}
+                    <span className="go" style={{ color: `var(--a${p.hue + 1})` }}>↗</span>
                   </div>
                 </GlassCard>
               </a>
             </Reveal>
           ))}
+          {list.length === 0 && <p className="empty">{state === "loading" ? "Loading projects…" : "No projects match this filter yet."}</p>}
         </div>
+
+        <div className="more">
+          {list.length > SHOW && <button className="btn ghost" onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show all ${list.length} projects`}</button>}
+          <a className="btn ghost" href={`https://github.com/${GH_USER}?tab=repositories`} target="_blank" rel="noopener noreferrer">All repositories on GitHub ↗</a>
+        </div>
+        {state === "loading" && <p className="cap" style={{ textAlign: "center" }}>syncing with GitHub…</p>}
+        {state === "error" && <p className="cap" style={{ textAlign: "center" }}>Couldn&apos;t reach GitHub just now — showing the curated list.</p>}
       </div>
     </section>
   );
