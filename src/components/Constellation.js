@@ -170,7 +170,7 @@ export default function Constellation({ onSelect }) {
 
       // click pulses
       for (let k = pulses.length - 1; k >= 0; k--) {
-        const u = pulses[k], age = now - u.t;
+        const u = pulses[k], age = Math.max(0, now - u.t);
         if (age > 800) { pulses.splice(k, 1); continue; }
         const x = u.i != null ? P[u.i][0] : u.x, y = u.i != null ? P[u.i][1] : u.y;
         ctx.strokeStyle = rgba(pal.a[u.i != null ? nodes[u.i].g : 1], 0.7 * (1 - age / 800));

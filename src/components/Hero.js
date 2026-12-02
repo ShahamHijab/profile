@@ -33,15 +33,15 @@ export default function Hero() {
         <div className="hero-actions">
           <a href="#projects" className="btn">See the work ↗</a>
           <a href="#contact" className="btn ghost">Let&apos;s talk</a>
+          {picked ? (
+            picked.tag
+              ? <button className="btn ghost pick" onClick={go}>★ {picked.id} · {GROUPS[picked.g]} — see projects ↗</button>
+              : <span className="pill pick">★ {picked.id} · {GROUPS[picked.g]} — in my toolkit</span>
+          ) : null}
         </div>
       </div>
       <Constellation onSelect={setPicked} />
       <div className="wrap hero-foot">
-        {picked ? (
-          picked.tag
-            ? <button className="btn ghost pick" onClick={go}>★ {picked.id} · {GROUPS[picked.g]} — see projects ↗</button>
-            : <span className="pill pick">★ {picked.id} · {GROUPS[picked.g]} — in my toolkit</span>
-        ) : null}
         <p className="hint">↺ drag to rotate · tap a star to explore my work</p>
       </div>
     </section>
